@@ -1,0 +1,14 @@
+# Saved answers for the SAM CLI, so `sam build` and `sam deploy` need no flags.
+version = 0.1
+
+[default.global.parameters]
+stack_name = "pia-vision-assistant"
+region = "us-east-1"
+
+[default.build.parameters]
+cached = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"   # allow SAM to create the function's IAM role
+confirm_changeset = true          # show what will change and ask before deploying
+resolve_s3 = true                 # let SAM manage the S3 bucket for the code upload

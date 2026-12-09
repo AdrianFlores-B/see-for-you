@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# AWS SAM build output
+.aws-sam/
+
+# Generated audio and test photos
+out/
+photos/
+
+# Node (frontend, later)
+node_modules/
+dist/
+
+# Secrets - never commit these
+.env
+.env.*

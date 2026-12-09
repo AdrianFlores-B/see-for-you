@@ -1,0 +1,160 @@
+AWSTemplateFormatVersion: '2010-09-09'
+# This line turns on AWS SAM: a short syntax that expands into full
+# CloudFormation (Lambda function + IAM role + API Gateway + permissions).
+Transform: AWS::Serverless-2016-10-31
+Description: PIA project - voice assistant that helps blind people identify objects and food.
+
+# Settings shared by every Lambda function in this file.
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [x86_64]
+    Timeout: 20        # seconds. The default (3 s) is too short for AI calls.
+    MemorySize: 512    # MB. More memory also means a faster CPU in Lambda.
+
+Parameters:
+  BedrockModelId:
+    Type: String
+    Default: us.amazon.nova-2-lite-v1:0
+    Description: >-
+      Bedrock inference profile used for language tasks. Amazon Nova 2 Lite works
+      on every account. To use Claude Haiku 4.5 instead, first submit the Anthropic
+      use-case form in the Bedrock console, then set this to
+      us.anthropic.claude-haiku-4-5-20251001-v1:0
+
+Resources:
+  # The public HTTPS door to our backend.
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # CORS lets a web page from another domain call this API.
+      # Browsers will only allow our own website (CloudFront) and the
+      # development server on this computer.
+      CorsConfiguration:
+        AllowOrigins:
+          - !Sub 'https://${Website.DomainName}'
+          - http://localhost:5173
+          - http://localhost:5174
+        AllowMethods: [POST, OPTIONS]
+        AllowHeaders: [content-type]
+      # Throttling: at most 2 requests per second (bursts of 5).
+      # The API is public, so this protects the AWS credits from abuse.
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 2
+        ThrottlingBurstLimit: 5
+
+  AnalyzeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/src/
+      Handler: app.lambda_handler      # file app.py, function lambda_handler
+      Environment:
+        Variables:
+          POLLY_VOICE_ES: Mia
+          POLLY_VOICE_EN: Joanna
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+      # Least privilege: the function may call ONLY these actions.
+      Policies:
+        - Statement:
+            # Rekognition and Polly do not support resource-level
+            # permissions for these actions, so the resource has to be "*".
+            - Effect: Allow
+              Action:
+                - rekognition:DetectLabels
+                - rekognition:DetectText
+                - polly:SynthesizeSpeech
+              Resource: '*'
+            # Bedrock: only the two models we may use. An inference profile
+            # ("us." prefix) needs permission on the profile itself AND on the
+            # model in the regions where the profile can send the request.
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}'
+                - 'arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0'
+                - 'arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0'
+      Events:
+        Analyze:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /analyze
+            Method: POST
+
+  # ------------------------------------------------------------------
+  # Website hosting: S3 keeps the files, CloudFront serves them over HTTPS.
+  # Phones only allow the camera and the microphone on HTTPS pages.
+  # ------------------------------------------------------------------
+
+  # A private bucket with the built frontend (frontend/dist).
+  WebsiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:    # nobody reads the bucket directly
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # The identity CloudFront uses to read the private bucket.
+  WebsiteAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${AWS::StackName}-website'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # The CDN: gives us an https://xxxx.cloudfront.net address.
+  Website:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: VeoPorTi frontend
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100       # cheapest: North America and Europe
+        Origins:
+          - Id: bucket
+            DomainName: !GetAtt WebsiteBucket.RegionalDomainName
+            OriginAccessControlId: !Ref WebsiteAccess
+            S3OriginConfig: {}
+        DefaultCacheBehavior:
+          TargetOriginId: bucket
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          # Two policies managed by AWS: "CachingOptimized" and "SecurityHeadersPolicy".
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+
+  # Only OUR CloudFront distribution may read the bucket.
+  WebsiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebsiteBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${WebsiteBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Website}'
+
+Outputs:
+  ApiUrl:
+    Description: Send POST requests with the photo to this URL.
+    Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com/analyze'
+  WebsiteUrl:
+    Description: Open this address on the phone.
+    Value: !Sub 'https://${Website.DomainName}'
+  WebsiteBucketName:
+    Description: Upload frontend/dist here (scripts/deploy_frontend.sh does it).
+    Value: !Ref WebsiteBucket
+  WebsiteDistributionId:
+    Description: Used to clear CloudFront's cache after an upload.
+    Value: !Ref Website

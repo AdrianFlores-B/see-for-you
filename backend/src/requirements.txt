@@ -1,0 +1,3 @@
+# Packages to bundle with the Lambda function.
+# boto3 is not listed: it is already included in the Lambda Python runtime.
+pillow   # opens images so pixels.py can measure colours

@@ -1,4 +1,6 @@
 # Packages for your computer only (not deployed to Lambda).
 boto3[crt]   # [crt] is needed to use the credentials created by `aws login`
 pytest
-pillow       # only for scripts/make_label_photos.py
+pillow       # opens images (pixels.py, freshness.py, scripts)
+numpy        # freshness.py
+onnxruntime  # freshness.py: runs the trained network

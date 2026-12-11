@@ -1,3 +1,5 @@
 # Packages to bundle with the Lambda function.
 # boto3 is not listed: it is already included in the Lambda Python runtime.
-pillow   # opens images so pixels.py can measure colours
+pillow        # opens images so pixels.py can measure colours
+numpy         # turns a photo into the table of numbers the network reads
+onnxruntime   # runs our trained network (freshness.onnx)

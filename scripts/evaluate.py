@@ -1,6 +1,7 @@
 """Run the app on the downloaded test photos and measure how often it is right.
 
-    python -I scripts/evaluate.py fruit
+    python -I scripts/evaluate.py fruit     # 64 photos, fruit on white backgrounds
+    python -I scripts/evaluate.py phone     # 160 phone photos on tables: a different dataset
     python -I scripts/evaluate.py dates
 
 It runs the same code as the Lambda function (without Polly: we only need
@@ -76,11 +77,11 @@ def run_fruit(image_bytes, label):
             "said": said, **answer}
 
 
-def report_fruit():
-    results, out_file = run_all("dataset_fruit", run_fruit)
+def report_fruit(folder_name):
+    results, out_file = run_all(folder_name, run_fruit)
     total = len(results)
     outcomes = Counter(result["outcome"] for result in results.values())
-    print(f"\nFRUIT: {total} photos")
+    print(f"\nFRUIT ({folder_name}): {total} photos")
     for outcome, count in outcomes.most_common():
         print(f"  {outcome:<10} {count:>3}  ({100 * count / total:.0f} %)")
 
@@ -170,7 +171,9 @@ def report_dates():
 if __name__ == "__main__":
     which = sys.argv[1] if len(sys.argv) > 1 else ""
     if which == "fruit":
-        report_fruit()
+        report_fruit("dataset_fruit")
+    elif which == "phone":
+        report_fruit("dataset_phone")
     elif which == "dates":
         report_dates()
     else:

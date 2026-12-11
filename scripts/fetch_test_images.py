@@ -1,4 +1,4 @@
-"""Download a small sample of two public datasets to test the app.
+"""Download a small sample of three public datasets to test the app.
 
     python -I scripts/fetch_test_images.py
 
@@ -6,6 +6,11 @@ Fruit and vegetables (photos/dataset_fruit/)
     Hugging Face dataset "Densu341/Fresh-rotten-fruit": 30,357 photos in
     22 classes such as "freshbanana" and "rottenbanana". We take 4 photos
     from each of 16 classes = 64 photos (32 fresh, 32 rotten).
+
+Phone photos of fruit (photos/dataset_phone/)
+    Hugging Face dataset "marwan3637/fruit-16k-fresh-spoiled": 16,000 phone
+    photos of fruit on tables and notebooks. We take 10 photos from each of
+    16 classes = 160 photos (80 fresh, 80 spoiled).
 
 Expiration dates (photos/dataset_dates/)
     Hugging Face dataset "dimun/ExpirationDate", the "Products-Real" set from
@@ -38,7 +43,10 @@ FRUIT_KINDS = ["apples", "banana", "oranges", "tomato", "capsicum", "cucumber", 
 PER_CLASS = 4
 BATCH = 100   # rows per request (the API's maximum)
 
-DATES_ZIP = "https://huggingface.co/datasets/dimun/ExpirationDate/resolve/main/Products-Real.zip"
+PHONE_ZIP = "https://huggingface.co/datasets/marwan3637/fruit-16k-fresh-spoiled/resolve/main/FRUIT-16K.zip"
+PHONE_KINDS = ["Banana", "Lemon", "Lulo", "Mango", "Orange", "Strawberry", "Tamarillo", "Tomato"]
+
+DATES_ZIP ="https://huggingface.co/datasets/dimun/ExpirationDate/resolve/main/Products-Real.zip"
 DATES_COUNT = 60
 
 
@@ -195,6 +203,31 @@ def fetch_dates():
     (folder / "labels.json").write_text(json.dumps(labels, indent=1, ensure_ascii=False))
 
 
+def fetch_phone():
+    """160 phone photos of fruit on tables: 10 from each of the 16 classes.
+
+    They come from the last 100 photos of every class, the part that
+    training/prepare_data.py never uses, so the trained network has not
+    seen them.
+    """
+    folder = PHOTOS / "dataset_phone"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    archive = zipfile.ZipFile(HttpFile(PHONE_ZIP))
+    labels = {}
+    for state, letter in (("fresh", "F"), ("rotten", "S")):       # S = spoiled
+        for kind in PHONE_KINDS:
+            for number in range(905, 1000, 10):                   # 905, 915, ... 995
+                file_name = f"{letter}_{kind}_{number}.jpg"
+                data = archive.read(f"FRUIT-16K/{letter}_{kind}/{number}.jpg")
+                (folder / file_name).write_bytes(data)
+                labels[file_name] = {"class": f"{letter}_{kind}", "state": state}
+        print(f"phone: {len(labels)} photos")
+
+    (folder / "labels.json").write_text(json.dumps(labels, indent=1))
+
+
 if __name__ == "__main__":
     fetch_fruit()
+    fetch_phone()
     fetch_dates()

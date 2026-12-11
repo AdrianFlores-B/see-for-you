@@ -9,7 +9,8 @@ Globals:
   Function:
     Runtime: python3.12
     Architectures: [x86_64]
-    Timeout: 20        # seconds. The default (3 s) is too short for AI calls.
+    Timeout: 29        # seconds. The default (3 s) is too short for AI calls;
+                       # API Gateway itself gives up after 30.
     MemorySize: 512    # MB. More memory also means a faster CPU in Lambda.
 
 Parameters:
@@ -21,6 +22,13 @@ Parameters:
       on every account. To use Claude Haiku 4.5 instead, first submit the Anthropic
       use-case form in the Bedrock console, then set this to
       us.anthropic.claude-haiku-4-5-20251001-v1:0
+  FruitModelId:
+    Type: String
+    Default: us.moonshotai.kimi-k3.1
+    Description: >-
+      Bedrock inference profile used only by the fruit command, which needs a
+      stronger vision model. To go back to the fast model, set this to
+      us.amazon.nova-2-lite-v1:0
 
 Resources:
   # The public HTTPS door to our backend.
@@ -53,24 +61,28 @@ Resources:
           POLLY_VOICE_ES: Mia
           POLLY_VOICE_EN: Joanna
           BEDROCK_MODEL_ID: !Ref BedrockModelId
+          FRUIT_MODEL_ID: !Ref FruitModelId
       # Least privilege: the function may call ONLY these actions.
       Policies:
         - Statement:
-            # Rekognition and Polly do not support resource-level
+            # Rekognition, Polly and Translate do not support resource-level
             # permissions for these actions, so the resource has to be "*".
             - Effect: Allow
               Action:
                 - rekognition:DetectLabels
                 - rekognition:DetectText
                 - polly:SynthesizeSpeech
+                - translate:TranslateText
               Resource: '*'
-            # Bedrock: only the two models we may use. An inference profile
+            # Bedrock: only the models we may use. An inference profile
             # ("us." prefix) needs permission on the profile itself AND on the
             # model in the regions where the profile can send the request.
             - Effect: Allow
               Action: bedrock:InvokeModel
               Resource:
                 - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}'
+                - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${FruitModelId}'
+                - 'arn:aws:bedrock:*::foundation-model/moonshotai.kimi-k3.1'
                 - 'arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0'
                 - 'arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0'
       Events:

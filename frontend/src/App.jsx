@@ -14,6 +14,7 @@ import { fileToJpeg, useCamera } from "./camera.js";
 import { matchCommand } from "./commands.js";
 import { PHOTO_SIZE } from "./config.js";
 import { TEXT } from "./i18n.js";
+import { useInstall } from "./install.js";
 import { beep, canListen, listen, playMp3, speak, stopSound, unlockSound } from "./speech.js";
 
 const COMMANDS = [
@@ -39,6 +40,7 @@ export default function App() {
   const [picked, setPicked] = useState(null); // a photo chosen from the files
 
   const camera = useCamera();
+  const { canInstall, install } = useInstall();
   const t = TEXT[language];
 
   // ----- refs: values that must not redraw the screen -----
@@ -322,6 +324,7 @@ export default function App() {
             </div>
           </div>
           <div className="top-actions">
+            {canInstall && <button className="chip-button" onClick={install}>{t.install}</button>}
             <button className="chip-button" onClick={help}>{t.helpButton}</button>
             <button className="chip-button" lang={otherLanguage}
                     onClick={() => changeLanguage(otherLanguage)}>

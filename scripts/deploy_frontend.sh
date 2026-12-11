@@ -26,11 +26,12 @@ echo "1/3 Building the frontend (API: $API_URL)"
 
 echo "2/3 Uploading to s3://$BUCKET"
 # Files in assets/ have a unique name per build: browsers may keep them a year.
-aws s3 sync frontend/dist "s3://$BUCKET" --delete --exclude index.html \
+aws s3 sync frontend/dist/assets "s3://$BUCKET/assets" --delete \
   --cache-control "public,max-age=31536000,immutable"
-# index.html must always be fresh, because it points to the new assets.
-aws s3 cp frontend/dist/index.html "s3://$BUCKET/index.html" \
-  --cache-control "no-cache" --content-type "text/html; charset=utf-8"
+# Everything else keeps its name between builds (index.html, the service
+# worker, the manifest, the icons), so browsers must always ask for it again.
+aws s3 sync frontend/dist "s3://$BUCKET" --delete --exclude "assets/*" \
+  --cache-control "no-cache"
 
 echo "3/3 Clearing CloudFront's cache"
 aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths "/*" \

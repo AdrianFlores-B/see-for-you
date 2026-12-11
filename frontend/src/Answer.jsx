@@ -79,6 +79,8 @@ function FruitDetails({ answer, t }) {
         {inputs.dark_area === null
           ? <p className="note">{t.inputs.dark_area}: {t.notMeasured}</p>
           : <Bar label={t.inputs.dark_area} value={inputs.dark_area} max={100} unit="%" />}
+        {inputs.rot_signs != null
+          && <Bar label={t.inputs.rot_signs} value={inputs.rot_signs} max={100} unit="%" />}
         {inputs.mold && <p className="chip tone-bad">⚠ {t.mold}</p>}
 
         <h3>{t.observedTitle}</h3>

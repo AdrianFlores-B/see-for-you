@@ -50,6 +50,38 @@ def test_a_large_measured_dark_area_overrules_an_optimistic_model():
     assert contradicted["condition"] != "good"
 
 
+# The second opinion: our own trained network (rot_signs, 0 to 100).
+
+def test_a_few_blemishes_are_fair_when_the_trained_network_sees_no_rot():
+    # "A few spots and a small dark patch" = damage 5: a healthy market banana.
+    assert fruit.judge(ripeness=5, damage=5, rot_signs=5)["condition"] == "fair"
+
+
+def test_a_few_blemishes_are_doubtful_when_the_trained_network_is_not_sure():
+    assert fruit.judge(ripeness=5, damage=5, rot_signs=50)["condition"] == "doubtful"
+
+
+def test_without_a_second_opinion_the_system_stays_careful():
+    assert fruit.judge(ripeness=5, damage=5, rot_signs=None)["condition"] == "doubtful"
+
+
+def test_the_trained_network_can_contradict_an_optimistic_model():
+    agreed = fruit.judge(ripeness=5, damage=0, dark_area=2, rot_signs=5)
+    contradicted = fruit.judge(ripeness=5, damage=0, dark_area=2, rot_signs=95)
+    assert agreed["condition"] == "good"
+    assert contradicted["condition"] == "doubtful"     # two opinions disagree: check it
+
+
+def test_when_both_opinions_say_rotten_the_verdict_is_bad():
+    assert fruit.judge(ripeness=5, damage=9, rot_signs=95)["condition"] == "bad"
+
+
+def test_more_rot_signs_never_give_a_better_score():
+    for damage in (0, 5, 9):
+        scores = [fruit.judge(5, damage, rot_signs=percent)["score"] for percent in range(0, 101, 5)]
+        assert scores == sorted(scores, reverse=True)
+
+
 def test_mold_is_always_bad():
     verdict = fruit.judge(ripeness=5, damage=0, dark_area=2, mold=True)
     assert verdict["condition"] == "bad"
@@ -108,6 +140,16 @@ def test_ripeness_is_forced_into_range():
 ])
 def test_damage_is_computed_from_what_the_model_saw(observed, expected):
     assert fruit.damage_from(observed) == expected
+
+
+def test_slightly_wrinkled_skin_alone_is_already_doubtful():
+    # Calibration from the 64-photo test: old peppers look fine except for
+    # fine creases. That single sign is enough to ask the user to check,
+    # unless the trained network clearly sees no rot.
+    damage = fruit.damage_from({"skin": "slightly wrinkled", "spots": "none",
+                                "dark_patches": "none", "soft_or_sunken": False})
+    assert damage == 4
+    assert fruit.judge(ripeness=5, damage=damage)["condition"] == "doubtful"
 
 
 @pytest.mark.parametrize("answer", [

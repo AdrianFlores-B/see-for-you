@@ -26,11 +26,13 @@ import base64
 import binascii
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 
 from botocore.exceptions import ClientError
 
 import dates
+import freshness
 import fruit
 import identify
 import pixels
@@ -116,29 +118,46 @@ def run_read_date(image_bytes, language, today):
 def run_check_fruit(image_bytes, language, today):
     """Command 3: "Is this fruit good?"
 
-    Perception (three sources) -> fuzzy logic (one decision).
+    Perception (four sources) -> fuzzy logic (one decision).
     """
-    # 1. Bedrock vision ESTIMATES ripeness and damage.
-    ratings = fruit.parse_ratings(services.rate_produce(image_bytes))
-    if ratings is None:
-        return {"text": fruit.FAILED[language], "condition": None}
-    if ratings["kind"] == "other":
-        return {"text": fruit.NOT_PRODUCE[language], "condition": None}
+    # The two AWS calls do not depend on each other, so they run AT THE SAME
+    # TIME: Rekognition (half a second) finishes while Bedrock is still thinking.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        labels_job = pool.submit(services.detect_labels, image_bytes)
 
-    # 2. Rekognition finds WHERE the fruit is, and our own code MEASURES the
-    #    dark area there. Skipped for produce that is naturally dark.
-    dark_area = None
-    if not ratings["dark_skin"]:
-        try:
-            box = fruit.pick_box(services.detect_labels(image_bytes))
-            dark_area = pixels.dark_area_percent(image_bytes, box)
-        except Exception:
-            # The measurement is extra evidence, not essential: if it fails,
-            # the fuzzy system still works with the other two inputs.
-            logger.exception("Dark-area measurement failed")
+        # 1. Bedrock vision ESTIMATES ripeness and damage.
+        ratings = fruit.parse_ratings(services.rate_produce(image_bytes))
+        if ratings is None:
+            # An unusable answer: ask the backup model once before giving up.
+            ratings = fruit.parse_ratings(services.rate_produce(image_bytes, backup=True))
+        if ratings is None:
+            return {"text": fruit.FAILED[language], "condition": None}
+        if ratings["kind"] == "other":
+            return {"text": fruit.NOT_PRODUCE[language], "condition": None}
 
-    # 3. The fuzzy system combines everything into one verdict.
-    verdict = fruit.judge(ratings["ripeness"], ratings["damage"], dark_area, ratings["mold"])
+        # 2. Rekognition finds WHERE the fruit is, and our own code MEASURES
+        #    the dark area there. Skipped for produce that is naturally dark.
+        dark_area = None
+        if not ratings["dark_skin"]:
+            try:
+                box = fruit.pick_box(labels_job.result())
+                dark_area = pixels.dark_area_percent(image_bytes, box)
+            except Exception:
+                # The measurement is extra evidence, not essential: if it fails,
+                # the fuzzy system still works with the other two inputs.
+                logger.exception("Dark-area measurement failed")
+
+    # 3. Our own trained network gives a SECOND OPINION: how sure it is that
+    #    the produce is rotten. It runs here, inside Lambda, in milliseconds.
+    rot_signs = None
+    try:
+        rot_signs = freshness.rotten_percent(image_bytes)
+    except Exception:
+        # Without it the fuzzy system stays on the careful side (see fruit.judge).
+        logger.exception("The trained network failed")
+
+    # 4. The fuzzy system combines everything into one verdict.
+    verdict = fruit.judge(ratings["ripeness"], ratings["damage"], dark_area, ratings["mold"], rot_signs)
 
     return {
         "text": fruit.build_sentence(ratings, verdict, language),
@@ -148,7 +167,7 @@ def run_check_fruit(image_bytes, language, today):
         # Everything below explains the decision (shown in the app's "why" panel).
         "observed": ratings["observed"],
         "inputs": {"ripeness": ratings["ripeness"], "damage": ratings["damage"],
-                   "dark_area": dark_area, "mold": ratings["mold"]},
+                   "dark_area": dark_area, "mold": ratings["mold"], "rot_signs": rot_signs},
         "rules": verdict["rules"],
     }
 

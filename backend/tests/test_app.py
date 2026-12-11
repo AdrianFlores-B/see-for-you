@@ -72,6 +72,7 @@ def test_check_fruit_combines_the_model_the_measurement_and_the_fuzzy_system(mon
     }))
     monkeypatch.setattr(app.services, "detect_labels", lambda image: [])
     monkeypatch.setattr(app.pixels, "dark_area_percent", lambda image, box: 3.0)
+    monkeypatch.setattr(app.freshness, "rotten_percent", lambda image: 4.0)
     monkeypatch.setattr(app.services, "synthesize_speech", lambda text, language: b"MP3")
 
     response = app.lambda_handler(
@@ -81,8 +82,50 @@ def test_check_fruit_combines_the_model_the_measurement_and_the_fuzzy_system(mon
     assert response["statusCode"] == 200
     assert body["text"] == "Esto es un plátano. Está en su punto. Se ve en buen estado."
     assert body["condition"] == "good"
-    assert body["inputs"] == {"ripeness": 5.0, "damage": 0.0, "dark_area": 3.0, "mold": False}
+    assert body["inputs"] == {"ripeness": 5.0, "damage": 0.0, "dark_area": 3.0, "mold": False,
+                              "rot_signs": 4.0}
     assert body["rules"]            # the explanation is included
+
+
+def test_check_fruit_listens_to_the_trained_network(monkeypatch):
+    # The vision model sees a flawless banana, our own network is sure it is rotten.
+    monkeypatch.setattr(app.services, "rate_produce", lambda image: json.dumps({
+        "kind": "fruit", "name_en": "a banana", "name_es": "un plátano",
+        "observations": "Smooth yellow peel.", "skin": "smooth", "spots": "none",
+        "dark_patches": "none", "soft_or_sunken": False,
+        "ripeness": 5, "mold": False, "dark_skin": False,
+    }))
+    monkeypatch.setattr(app.services, "detect_labels", lambda image: [])
+    monkeypatch.setattr(app.pixels, "dark_area_percent", lambda image, box: 3.0)
+    monkeypatch.setattr(app.freshness, "rotten_percent", lambda image: 96.0)
+    monkeypatch.setattr(app.services, "synthesize_speech", lambda text, language: b"MP3")
+
+    body = body_of(app.lambda_handler(
+        http_event({"command": "check_fruit", "language": "en", "image": FAKE_IMAGE}), None))
+
+    assert body["condition"] == "doubtful"      # two opinions disagree: ask the user to check
+
+
+def test_check_fruit_still_answers_when_the_trained_network_fails(monkeypatch):
+    def broken(image):
+        raise RuntimeError("cannot load the network")
+
+    monkeypatch.setattr(app.services, "rate_produce", lambda image: json.dumps({
+        "kind": "fruit", "name_en": "a banana", "name_es": "un plátano",
+        "observations": "Smooth yellow peel.", "skin": "smooth", "spots": "none",
+        "dark_patches": "none", "soft_or_sunken": False,
+        "ripeness": 5, "mold": False, "dark_skin": False,
+    }))
+    monkeypatch.setattr(app.services, "detect_labels", lambda image: [])
+    monkeypatch.setattr(app.pixels, "dark_area_percent", lambda image, box: 3.0)
+    monkeypatch.setattr(app.freshness, "rotten_percent", broken)
+    monkeypatch.setattr(app.services, "synthesize_speech", lambda text, language: b"MP3")
+
+    body = body_of(app.lambda_handler(
+        http_event({"command": "check_fruit", "language": "en", "image": FAKE_IMAGE}), None))
+
+    assert body["condition"] == "good"
+    assert body["inputs"]["rot_signs"] is None
 
 
 def test_check_fruit_still_answers_when_the_measurement_fails(monkeypatch):
@@ -108,6 +151,7 @@ def test_check_fruit_still_answers_when_the_measurement_fails(monkeypatch):
 
 def test_check_fruit_when_the_photo_is_not_produce(monkeypatch):
     monkeypatch.setattr(app.services, "rate_produce", lambda image: '{"kind": "other"}')
+    monkeypatch.setattr(app.services, "detect_labels", lambda image: [])
     monkeypatch.setattr(app.services, "synthesize_speech", lambda text, language: b"MP3")
 
     body = body_of(app.lambda_handler(
@@ -115,6 +159,31 @@ def test_check_fruit_when_the_photo_is_not_produce(monkeypatch):
 
     assert body["text"].startswith("I do not see a fruit or vegetable.")
     assert body["condition"] is None
+
+
+def test_check_fruit_asks_the_backup_model_after_an_unusable_answer(monkeypatch):
+    asked = []
+
+    def rate(image, backup=False):
+        asked.append(backup)
+        if not backup:
+            return "Sorry, I cannot describe this photo."      # not the JSON we need
+        return json.dumps({
+            "kind": "fruit", "name_en": "a banana", "name_es": "un plátano",
+            "observations": "Smooth yellow peel.", "skin": "smooth", "spots": "none",
+            "dark_patches": "none", "soft_or_sunken": False,
+            "ripeness": 5, "mold": False, "dark_skin": True,
+        })
+
+    monkeypatch.setattr(app.services, "rate_produce", rate)
+    monkeypatch.setattr(app.services, "detect_labels", lambda image: [])
+    monkeypatch.setattr(app.services, "synthesize_speech", lambda text, language: b"MP3")
+
+    body = body_of(app.lambda_handler(
+        http_event({"command": "check_fruit", "language": "en", "image": FAKE_IMAGE}), None))
+
+    assert asked == [False, True]
+    assert body["condition"] == "good"
 
 
 def test_identify_in_english_does_not_translate(monkeypatch):

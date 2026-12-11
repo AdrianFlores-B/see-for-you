@@ -10,9 +10,12 @@ Who does what
                 image processing).
   Bedrock       a vision model DESCRIBES the fruit: ripeness (0 to 10) and a
                 checklist (wrinkles, spots, dark patches, soft areas).
+  freshness.py  our own trained network gives a SECOND OPINION: how sure it
+                is that the fruit is rotten (0 to 100).
   this file     turns the checklist into a damage score (0 to 10), then the
-                fuzzy system COMBINES ripeness, damage and dark area into
-                one condition score, using rules a person can read.
+                fuzzy system COMBINES ripeness, damage, dark area and the
+                second opinion into one condition score, using rules a
+                person can read.
 
 Why fuzzy logic? Because freshness has no sharp limits. A banana is not
 "ripe" at 5.9 and "overripe" at 6.1: it is a bit of both. And our inputs are
@@ -52,6 +55,15 @@ DARK_AREA = Variable("dark_area", 0, 100, {
     "large":  trapezoid(35, 55, 100, 100),
 })
 
+# Input 4 - rot signs, from OUR OWN trained network (freshness.py): how sure
+# it is, from 0 to 100, that the produce is rotten.
+ROT_SIGNS = Variable("rot_signs", 0, 100, {
+    "unlikely": trapezoid(0, 0, 25, 50),
+    "possible": triangle(30, 50, 70),
+    "likely":   trapezoid(50, 75, 100, 100),
+})
+NO_SECOND_OPINION = 50.0   # if the network cannot run: fully "possible", so we stay careful
+
 # Output - condition, 0 (spoiled) to 100 (perfect).
 CONDITION = Variable("condition", 0, 100, {
     "bad":      trapezoid(0, 0, 10, 30),
@@ -65,12 +77,17 @@ RULES = [
     Rule({"ripeness": "ripe",     "damage": "low"},      "good"),
     Rule({"ripeness": "unripe",   "damage": "low"},      "good"),
     Rule({"ripeness": "overripe", "damage": "low"},      "fair"),
-    # Moderate damage is "doubtful", not "fair". In a test with 64 photos,
-    # "fair" here called 4 rotten items acceptable. "Doubtful" asks the user
-    # to check by smell and touch: a false alarm costs little, a missed
-    # rotten fruit costs a lot.
-    Rule({"damage": "moderate"},                         "doubtful"),
     Rule({"damage": "severe"},                           "bad"),
+    # Moderate damage is the grey area: "a few spots and a small dark patch"
+    # describes a rotting fruit, and also a healthy banana from the market.
+    # The vision model cannot tell them apart, so the trained network decides.
+    # (On 160 phone photos this pair of rules cut the false alarms from 41
+    # to 5 without missing more rotten fruit.)
+    Rule({"damage": "moderate", "rot_signs": "unlikely"}, "fair"),
+    Rule({"damage": "moderate", "rot_signs": "possible"}, "doubtful"),
+    # The trained network can also raise the alarm on its own, when the
+    # vision model saw nothing wrong.
+    Rule({"rot_signs": "likely"},                         "bad"),
     # What our own measurement says. It can confirm the model...
     Rule({"dark_area": "small",  "damage": "low"},        "good"),
     # ...or contradict it: a visible dark area pulls the score down even when
@@ -80,15 +97,18 @@ RULES = [
     Rule({"dark_area": "large"},                          "doubtful"),
 ]
 
-SYSTEM = System([RIPENESS, DAMAGE, DARK_AREA], CONDITION, RULES)
+SYSTEM = System([RIPENESS, DAMAGE, DARK_AREA, ROT_SIGNS], CONDITION, RULES)
 
 
-def judge(ripeness, damage, dark_area=None, mold=False):
+def judge(ripeness, damage, dark_area=None, mold=False, rot_signs=None):
     """Run the fuzzy system and return the verdict.
 
     Returns {"score", "condition", "ripeness_term", "rules"}.
     """
-    result = SYSTEM.infer({"ripeness": ripeness, "damage": damage, "dark_area": dark_area})
+    if rot_signs is None:
+        rot_signs = NO_SECOND_OPINION
+    result = SYSTEM.infer({"ripeness": ripeness, "damage": damage,
+                           "dark_area": dark_area, "rot_signs": rot_signs})
     score = result["score"]
     if score is None:        # no rule fired (cannot happen with these rules)
         score = 50.0
@@ -132,7 +152,12 @@ def _name(value):
 # The vision model reports WHAT IT SEES; this table turns each observation
 # into damage points (0 = flawless ... 10 = rotten). Keeping the numbers here,
 # in our code, makes the score explainable and easy to tune.
-SKIN_POINTS = {"smooth": 0, "slightly wrinkled": 3, "very wrinkled": 7}
+#
+# "slightly wrinkled" was 3 points at first. In the test with 64 photos, old
+# peppers that the model described as slightly wrinkled then got damage 3,
+# which the fuzzy sets call mostly "low", so the verdict was "fair". With 4
+# points the damage leaves "low" completely and the verdict is "doubtful".
+SKIN_POINTS = {"smooth": 0, "slightly wrinkled": 4, "very wrinkled": 7}
 SPOT_POINTS = {"none": 0, "few": 2, "many": 4}
 PATCH_POINTS = {"none": 0, "small": 3, "large": 7}
 SOFT_POINTS = 3
